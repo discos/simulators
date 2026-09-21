@@ -58,7 +58,7 @@ class USD:
         self.reference_position = 0
         self._current_position = 0
         self._pending_position = None
-        self.delay_multiplier = 5  # x * delay_step. 255: no response
+        self.delay_multiplier = 3  # x * delay_step. 255: no response
         self.standby_delay_multiplier = 0
         self.standby_mode = self.standby_modes.get(0)
         self._current_percentage = 1.0
