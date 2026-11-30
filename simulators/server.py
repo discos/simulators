@@ -201,12 +201,14 @@ class Server:
 
     :param system_cls: the System class to instantiate
     :param endpoints: list of endpoint dicts, each supporting:
+
         - `address`: (ip, port) tuple (required)
         - `type`: ThreadingTCPServer or ThreadingUDPServer
-            (default: ThreadingTCPServer)
+          (default: ThreadingTCPServer)
         - `mode`: 'listen' or 'send' (default: 'listen')
         - `parser`: parser method name on `System` when `mode == 'listen'`
-            (default: 'parse')
+           (default: 'parse')
+
     :param kwargs: arguments passed to `system_cls(**kwargs)`
     """
 

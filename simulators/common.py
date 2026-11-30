@@ -38,6 +38,7 @@ class ListeningSystem(BaseSystem):
     to a parser method on the `System` instance (decorated with `@parser`, or
     named `parse` by default). Every parser method must accept a single `byte`
     argument and return:
+
     - `False` when the given byte is not a valid header while expecting one;
     - `True` when a valid byte is accumulated or a command without reply
       completes;
