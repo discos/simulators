@@ -2,7 +2,6 @@ import time
 from datetime import datetime, timedelta, timezone
 from threading import Thread, Event, RLock
 from queue import Queue, Empty
-from socketserver import ThreadingTCPServer
 from simulators import utils
 from simulators.common import ListeningSystem, SendingSystem
 from simulators.acu.general_status import GeneralStatus
@@ -11,10 +10,12 @@ from simulators.acu.pointing_status import PointingStatus
 from simulators.acu.facility_status import FacilityStatus
 
 
-servers = []
-servers.append(
-    (('0.0.0.0', 13000), ('0.0.0.0', 13001), ThreadingTCPServer, {})
-)
+servers = [
+    [
+        {'address': ('0.0.0.0', 13000), 'mode': 'listen'},
+        {'address': ('0.0.0.0', 13001), 'mode': 'send'},
+    ]
+]
 
 start_flag = '\x1A\xCF\xFC\x1D'
 end_flag = '\xD1\xCF\xFC\xA1'

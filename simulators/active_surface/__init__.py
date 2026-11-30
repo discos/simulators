@@ -1,19 +1,20 @@
+import threading
 import time
-from socketserver import ThreadingTCPServer
 from simulators import utils
-from simulators.common import ListeningSystem
+from simulators.common import ListeningSystem, parser
 from simulators.active_surface.usd import USD
 
 
-servers = []
-for line in range(96):  # 96 servers
-    l_address = ('0.0.0.0', 11000 + line)
-    servers.append((
-        l_address,
-        (),
-        ThreadingTCPServer,
+servers = [
+    (
+        [
+            {'address': ('0.0.0.0', 11000 + line), 'parser': 'parse_serial'},
+            {'address': ('0.0.0.0', 11100 + line), 'parser': 'parse_config'},
+        ],
         {'min_usd_index': 1, 'max_usd_index': 17}
-    ))
+    )
+    for line in range(96)
+]
 
 
 class System(ListeningSystem):
@@ -62,11 +63,10 @@ class System(ListeningSystem):
 
     max_usd_per_line = 32
 
-    delay_step = 0.000512  # 512 microseconds
+    delay_step = 0.000256  # 256 microseconds
     slope_time = 10  # msec
 
     bits_per_byte = 10
-    baud_rate = 19200
 
     def __init__(self, min_usd_index=0, max_usd_index=31):
         if min_usd_index < 0 or min_usd_index > 31:
@@ -81,7 +81,10 @@ class System(ListeningSystem):
             raise ValueError(
                 'max_usd_index cannot be lower than min_usd_index!'
             )
+        self._lock = threading.RLock()
         self._set_default()
+        self._set_config_default()
+        self.baud_rate = 19200
         self.min_usd_index = min_usd_index
         self.drivers = {}
         for index in range(min_usd_index, max_usd_index + 1):
@@ -95,7 +98,58 @@ class System(ListeningSystem):
         self.msg_to_all = False
         self.expected_bytes = 0
 
-    def parse(self, byte):
+    def _set_config_default(self):
+        """Resets the received configuration command string to its default
+        value."""
+        self.config_msg = ''
+
+    @parser
+    def parse_config(self, byte):
+        """Parses EG-SR-7100A configuration commands (`FIND` and 49-byte
+        `SETT`) byte by byte."""
+        if not self.config_msg and byte not in ('F', 'S'):
+            return False
+
+        self.config_msg += byte
+
+        if len(self.config_msg) <= 4:
+            if not (
+                'FIND'.startswith(self.config_msg)
+                or 'SETT'.startswith(self.config_msg)
+            ):
+                self._set_config_default()
+                return False
+            if self.config_msg == 'FIND':
+                self._set_config_default()
+                with self._lock:
+                    baud_code = 0xFA if self.baud_rate == 19200 else 0xF4
+                resp = bytearray(50)
+                resp[0:4] = b'IMIN'
+                resp[31] = baud_code
+                return resp.decode('latin-1')
+            return True
+
+        if len(self.config_msg) == 49:
+            msg = self.config_msg
+            self._set_config_default()
+            target_code = ord(msg[31])
+            with self._lock:
+                if target_code == 0xF4:
+                    self.baud_rate = 9600
+                elif target_code == 0xFA:
+                    self.baud_rate = 19200
+                else:
+                    raise ValueError(
+                        f'Unknown baud rate code: {hex(target_code)}'
+                    )
+                resp = bytearray(50)
+                resp[0:4] = b'SETC'
+                resp[31] = target_code
+                return resp.decode('latin-1')
+        return True
+
+    @parser
+    def parse_serial(self, byte):
         self.msg += byte
 
         if len(self.msg) == 1:
@@ -169,18 +223,31 @@ class System(ListeningSystem):
 
         name = self.functions.get(command)
         if name is not None:
+            with self._lock:
+                baud_rate = self.baud_rate
+            request_tx_time = len(msg) * self.bits_per_byte / baud_rate
+            time.sleep(request_tx_time)
+
+            if driver is not None:
+                target = self.drivers.get(driver)
+                if target is None or target.baud_rate != baud_rate:
+                    return True
+
             for d in self.drivers.values():
                 d.update_state()
-            params = [driver, byte_start, [ord(x) for x in cparams]]
+            params = [driver, byte_start, [ord(x) for x in cparams], baud_rate]
             method = getattr(self, name)
-
-            request_tx_time = len(msg) * self.bits_per_byte / self.baud_rate
-            time.sleep(request_tx_time)
 
             t0 = time.time()
             retval = method(params)
             if driver is not None:
-                if self.drivers[driver].delay_multiplier == 255:
+                if (
+                    self.drivers[driver].delay_multiplier == 255
+                    or (
+                        command == 0x2D
+                        and self.drivers[driver].baud_rate != baud_rate
+                    )
+                ):
                     return True
                 else:
                     response_delay = (
@@ -191,7 +258,7 @@ class System(ListeningSystem):
                     time.sleep(max(0, response_delay - elapsed_time))
                 if retval is not None:
                     response_tx_time = (
-                        len(retval) * self.bits_per_byte / self.baud_rate
+                        len(retval) * self.bits_per_byte / baud_rate
                     )
                     time.sleep(response_tx_time)
                 return retval
@@ -219,7 +286,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.soft_reset()
                 return None
             else:
@@ -245,7 +312,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.soft_trigger()
                 return None
             else:
@@ -301,7 +368,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.soft_stop()
                 return None
             else:
@@ -435,7 +502,7 @@ class System(ListeningSystem):
                 little_endian=False
             )
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_min_frequency(frequency)
                 return None
             else:
@@ -468,7 +535,7 @@ class System(ListeningSystem):
                 little_endian=False
             )
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_max_frequency(frequency)
                 return None
             else:
@@ -499,9 +566,9 @@ class System(ListeningSystem):
             delayer = params[2][0] + 1
 
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_slope_delayer(delayer)
-                    return None
+                return None
             else:
                 self.drivers[params[0]].set_slope_delayer(delayer)
                 return self.byte_ack
@@ -531,7 +598,7 @@ class System(ListeningSystem):
             )
 
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_reference_position(reference_pos)
                 return None
             else:
@@ -558,7 +625,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_io_pins(params[2][0])
                 return None
             else:
@@ -591,7 +658,7 @@ class System(ListeningSystem):
                 resolution = int(resolution[-3:], 2)
 
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_resolution(resolution)
                 return None
             else:
@@ -622,7 +689,7 @@ class System(ListeningSystem):
             standby_mode = int(binary_string[0:2], 2)
             standby_delay_multiplier = int(binary_string[2:], 2)
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_current_reduction(
                         standby_mode,
                         standby_delay_multiplier
@@ -656,7 +723,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_response_delay(params[2][0])
                 return None
             else:
@@ -684,7 +751,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_delayed_execution(params[2][0])
                 return None
             else:
@@ -717,7 +784,7 @@ class System(ListeningSystem):
             )
 
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_absolute_position(absolute_position)
                 return None
             else:
@@ -753,7 +820,7 @@ class System(ListeningSystem):
             )
 
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_relative_position(relative_position)
                 return None
             else:
@@ -788,7 +855,7 @@ class System(ListeningSystem):
             )
             # Start an infinite rotation, sign = direction
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.rotate(sign)
                 return None
             else:
@@ -829,7 +896,7 @@ class System(ListeningSystem):
                     return self.byte_nak
             else:
                 if params[0] is None:
-                    for driver in self.drivers.values():
+                    for driver in self._target_drivers(params[3]):
                         driver.set_velocity(velocity)
                     return None
                 else:
@@ -858,7 +925,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_stop_io(params[2][0])
                 return None
             else:
@@ -885,7 +952,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_positioning_io(params[2][0])
                 return None
             else:
@@ -913,7 +980,7 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_home_io(params[2][0])
                 return None
             else:
@@ -940,9 +1007,15 @@ class System(ListeningSystem):
                 return self.byte_nak
         else:
             if params[0] is None:
-                for driver in self.drivers.values():
+                for driver in self._target_drivers(params[3]):
                     driver.set_working_mode(params[2])
                 return None
             else:
                 self.drivers[params[0]].set_working_mode(params[2])
                 return self.byte_ack
+
+    def _target_drivers(self, baud_rate):
+        return [
+            d for d in self.drivers.values()
+            if d.baud_rate == baud_rate
+        ]

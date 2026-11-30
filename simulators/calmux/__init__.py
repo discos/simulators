@@ -1,5 +1,4 @@
 import time
-from socketserver import ThreadingTCPServer
 from simulators.common import ListeningSystem
 
 
@@ -10,7 +9,7 @@ from simulators.common import ListeningSystem
 # is the tuple that defines the optional sending node that exposes the
 # subscribe and unsibscribe methods, while kwargs is a dict of optional
 # extra arguments.
-servers = [(('0.0.0.0', 12500), (), ThreadingTCPServer, {})]
+servers = [{'address': ('0.0.0.0', 12500)}]
 
 
 class System(ListeningSystem):

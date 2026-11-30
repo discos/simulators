@@ -2,12 +2,11 @@
 #   Marco Buttu <marco.buttu@inaf.it>
 #   Giuseppe Carboni <giuseppe.carboni@inaf.it>
 from threading import Event
-from socketserver import ThreadingTCPServer
 from simulators.common import ListeningSystem
 from simulators.mscu.servo import Servo
 from simulators.mscu.parameters import headers, closers, app_nr
 
-servers = [(('0.0.0.0', 10000), (), ThreadingTCPServer, {})]
+servers = [{'address': ('0.0.0.0', 10000)}]
 
 
 class System(ListeningSystem):

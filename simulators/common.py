@@ -1,12 +1,17 @@
 import abc
 
 
-class BaseSystem:
+def parser(func):
+    """Decorator marking a `ListeningSystem` method as a valid protocol
+    byte-parser endpoint."""
+    setattr(func, '_is_parser', True)
+    return func
+
+
+class BaseSystem(metaclass=abc.ABCMeta):
     """`System` class from which every other `System` class is inherited.
     If a custom command that can be useful for every kind of simulator has to
     be implemented, this class is the right place."""
-
-    __metaclass__ = abc.ABCMeta
 
     def system_stop(self):
         """Sends back to the server the message `$server_shutdown%%%%%`
@@ -27,24 +32,46 @@ class BaseSystem:
 
 class ListeningSystem(BaseSystem):
     """Implements a server that waits for its client(s) to send a command, it
-    can then answer back when required."""
+    can then answer back when required.
 
-    @abc.abstractmethod
-    def parse(self, byte):
-        """Receives and parses the command to be sent to the System. Additional
-        information here:
-        https://github.com/discos/simulators/issues/1
+    Each listening endpoint configured for a `ListeningSystem` subclass points
+    to a parser method on the `System` instance (decorated with `@parser`, or
+    named `parse` by default). Every parser method must accept a single `byte`
+    argument and return:
+    - `False` when the given byte is not a valid header while expecting one;
+    - `True` when a valid byte is accumulated or a command without reply
+      completes;
+    - `str` containing the response bytes when a command with reply completes;
+    - raise `ValueError` on malformed frames or unknown commands."""
 
-        :param byte: the received message byte.
-        :type byte: byte
-        :return: False when the given byte is not the header, but the header is
-            expected. True when the given byte is the header or a following
-            expected byte. The response (the string to be sent back to the
-            client) when the message is completed.
-        :rtype: boolean, string
-        :raise ValueError: when the declared length of the message exceeds the
-            maximum expected length, when the sent message carries a wrong
-            checksum or when the client asks to execute an unknown command."""
+    @classmethod
+    def get_parsers(cls):
+        """Returns a dict `{method_name: unbound_method}` of all registered
+        parser methods on this class (always including `parse`)."""
+        parsers = {}
+        for name in dir(cls):
+            attr = getattr(cls, name, None)
+            if callable(attr) and (
+                getattr(attr, '_is_parser', False) or name == 'parse'
+            ):
+                parsers[name] = attr
+        return parsers
+
+    @classmethod
+    def validate_parser(cls, parser_name):
+        """Checks that `parser_name` is a registered parser method on this
+        `ListeningSystem` subclass."""
+        parsers = cls.get_parsers()
+        if not parsers:
+            raise TypeError(
+                f'{cls.__name__} inherits from ListeningSystem but defines '
+                'no @parser methods.'
+            )
+        if parser_name not in parsers:
+            raise TypeError(
+                f"'{parser_name}' is not a registered parser on "
+                f"{cls.__name__}. Available parsers: {list(parsers.keys())}"
+            )
 
 
 class SendingSystem(BaseSystem):
@@ -85,21 +112,19 @@ class SendingSystem(BaseSystem):
 
 class MultiTypeSystem:
     """This class acts as a 'class factory', it means that given the
-    attributes `system_type` and `systems` (that must be defined in child
-    classes), creating an instance of `MultiTypeSystem` (or some other
-    class that inherits from this one) will actually create an object of
-    `system_type` type if it's defined in the `systems` list. This class is
-    meant to be used in systems that have multiple simulator types or
-    configuration in order for the user to be able to choose the desired
-    type when launching the simulator."""
+    attributes `systems`, creating an instance of `MultiTypeSystem` (or some
+    other class that inherits from this one) will actually create an object of
+    the required type defined in the `systems` dict."""
 
     def __new__(cls, **kwargs):
-        """Checks if the desired configuration is available and returns its
-        correspondent class type.
+        sys_type = kwargs.pop('system_type', None)
+        if sys_type not in cls.systems:
+            raise ValueError(f'System type {sys_type} not found.')
+        return cls.systems[sys_type].System(**kwargs)
 
-        :return: the System class correspoding to the one selected via command
-            line interface, or the default one."""
-        if cls.system_type not in cls.systems:
-            raise ValueError(f'System type {cls.system_type} not found.')
-
-        return cls.systems[cls.system_type].System(**kwargs)
+    @classmethod
+    def _resolve_system_cls(cls, **kwargs):
+        sys_type = kwargs.get('system_type')
+        if sys_type not in cls.systems:
+            raise ValueError(f'System type {sys_type} not found.')
+        return cls.systems[sys_type].System

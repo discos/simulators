@@ -88,12 +88,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     if args.type:
-        sim = args.system.__name__.rsplit(".", 1)[1]
         if not args.system:
             parser.error(
                 "The '--type' argument only has to be used "
                 + "in conjunction with the '--system' argument."
             )
+        sim = args.system.__name__.rsplit(".", 1)[1]
         try:
             systems = getattr(args.system, "systems")
         except AttributeError:
@@ -124,7 +124,7 @@ if __name__ == "__main__":
                 + "', '".join(running)
                 + "'."
             )
-    if args.action == "status":
+    elif args.action == "status":
         running = running_simulators()
         if running:
             print(

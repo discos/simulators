@@ -15,7 +15,6 @@ except ImportError as ex:
     raise ImportError('The `scipy` package, required for the simulator'
         + ' to run, is missing!') from ex
 from bisect import bisect_left
-from socketserver import ThreadingTCPServer
 from http.server import HTTPServer
 from simulators.common import ListeningSystem
 from simulators.minor_servos.helpers import setup_import, VBrainRequestHandler
@@ -28,7 +27,7 @@ from simulators.minor_servos.helpers import setup_import, VBrainRequestHandler
 # is the tuple that defines the optional sending node that exposes the
 # subscribe and unsibscribe methods, while kwargs is a dict of optional
 # extra arguments.
-servers = [(('0.0.0.0', 12800), (), ThreadingTCPServer, {})]
+servers = [{'address': ('0.0.0.0', 12800)}]
 httpserver_address = ('0.0.0.0', 12799)
 DEFAULT_TIMER_VALUE = 5
 PROGRAM_TRACK_TIMEGAP = 0.2

@@ -1,4 +1,3 @@
-from socketserver import ThreadingTCPServer as Tcp
 from simulators.common import ListeningSystem
 from simulators.receiver import DEFINITIONS as DEF
 from simulators.receiver.slaves import Slave, Dewar, LNA, Switch
@@ -6,28 +5,28 @@ from simulators.receiver.slaves import Slave, Dewar, LNA, Switch
 
 servers = [
     # C band - 7GHz
-    (('0.0.0.0', 12900), (), Tcp, {'slave_type': Dewar}),
-    (('0.0.0.0', 12901), (), Tcp, {'slave_type': LNA}),
+    ({'address': ('0.0.0.0', 12900)}, {'slave_type': Dewar}),
+    ({'address': ('0.0.0.0', 12901)}, {'slave_type': LNA}),
     # K band
-    (('0.0.0.0', 12902), (), Tcp, {'slave_type': Dewar}),
-    (('0.0.0.0', 12903), (), Tcp, {'slave_type': LNA, 'feeds': 7}),
+    ({'address': ('0.0.0.0', 12902)}, {'slave_type': Dewar}),
+    ({'address': ('0.0.0.0', 12903)}, {'slave_type': LNA, 'feeds': 7}),
     # LP band
-    (('0.0.0.0', 12904), (), Tcp, {'slave_type': Dewar}),
+    ({'address': ('0.0.0.0', 12904)}, {'slave_type': Dewar}),
     (
-        ('0.0.0.0', 12905), (), Tcp,
+        {'address': ('0.0.0.0', 12905)},
         {'slave_type': LNA, 'min_index': 0x7D, 'max_index': 0x7D, 'feeds': 2}
     ),
-    (('0.0.0.0', 12906), (), Tcp, {'slave_type': Slave}),
+    ({'address': ('0.0.0.0', 12906)}, {'slave_type': Slave}),
     # TriBand
-    (('0.0.0.0', 12907), (), Tcp, {'slave_type': LNA, 'feeds': 3}),
-    (('0.0.0.0', 12908), (), Tcp, {'slave_type': Dewar}),
-    (('0.0.0.0', 12909), (), Tcp, {'slave_type': Switch}),
+    ({'address': ('0.0.0.0', 12907)}, {'slave_type': LNA, 'feeds': 3}),
+    ({'address': ('0.0.0.0', 12908)}, {'slave_type': Dewar}),
+    ({'address': ('0.0.0.0', 12909)}, {'slave_type': Switch}),
     # Q band
-    (('0.0.0.0', 12910), (), Tcp, {'slave_type': LNA, 'feeds': 19}),
-    (('0.0.0.0', 12911), (), Tcp, {'slave_type': Dewar}),
+    ({'address': ('0.0.0.0', 12910)}, {'slave_type': LNA, 'feeds': 19}),
+    ({'address': ('0.0.0.0', 12911)}, {'slave_type': Dewar}),
     # C band - 5GHz
-    (('0.0.0.0', 12912), (), Tcp, {'slave_type': Dewar}),
-    (('0.0.0.0', 12913), (), Tcp, {'slave_type': LNA})
+    ({'address': ('0.0.0.0', 12912)}, {'slave_type': Dewar}),
+    ({'address': ('0.0.0.0', 12913)}, {'slave_type': LNA})
 ]
 
 
