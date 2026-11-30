@@ -1,11 +1,8 @@
 # Author:
 #   Lorenzo Monti <lorenzo.monti@inaf.it>
-from socketserver import ThreadingTCPServer
 from simulators.common import ListeningSystem
 
-servers = [
-    (('0.0.0.0', 13100), (), ThreadingTCPServer, {}),
-]
+servers = [{'address': ('0.0.0.0', 13100)}]
 
 
 class System(ListeningSystem):

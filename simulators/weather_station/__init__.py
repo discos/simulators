@@ -4,7 +4,7 @@ from threading import current_thread
 from simulators.common import ListeningSystem
 
 
-servers = [(('0.0.0.0', 12600), (), ThreadingUDPServer, {})]
+servers = [{'address': ('0.0.0.0', 12600), 'type': ThreadingUDPServer}]
 
 
 class System(ListeningSystem):

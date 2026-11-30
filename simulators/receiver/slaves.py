@@ -1,3 +1,4 @@
+import random
 from datetime import datetime, timedelta, timezone
 from simulators import utils
 from simulators.receiver import DEFINITIONS as DEF
@@ -277,8 +278,19 @@ class Dewar(Slave):
         self.is_remote = 1          # bit 25, r/o
         self.is_single_dish = 0     # bit 29, r/o
         self.is_vlbi = 0            # bit 30, r/o
+        self.v_cool_head = 1.043
+        self.v_cool_head_win = 0.975
+        self.v_vacuum = 3.8215
+        self.v_lna = 1.120
+        self.v_lna_win = 1.092
+        self.v_env = 1.192
 
         Slave.__init__(self, address)
+
+    @staticmethod
+    def _random_walk(val, min_val, max_val, step):
+        val += random.uniform(-step, step)
+        return max(min_val, min(max_val, val))
 
     def get_data(self, cmd_id, extended, params):
         retval = DEF.CMD_ACK
@@ -294,8 +306,40 @@ class Dewar(Slave):
             elif port_number not in DEF.PORT_NUMBERS:
                 retval = DEF.CMD_ERR_PORT_NUMBER
             elif (port_type == DEF.PORT_TYPE_AD24 and
-                    data_type == DEF.DATA_TYPE_F32):
-                data += '\x00' * 4 * 8
+                  data_type == DEF.DATA_TYPE_F32):
+                self.v_cool_head = self._random_walk(
+                    self.v_cool_head, 1.000, 1.060, 0.001
+                )  # ~55 K .. 82 K
+                self.v_cool_head_win = self._random_walk(
+                    self.v_cool_head_win, 0.940, 1.010, 0.001
+                )  # ~88 K .. 112 K
+                self.v_vacuum = self._random_walk(
+                    self.v_vacuum, 3.500, 3.950, 0.002
+                )  # ~1.8e-7 .. 8.4e-7 mbar
+                self.v_lna = self._random_walk(
+                    self.v_lna, 1.100, 1.135, 0.0005
+                )  # ~16 K .. 28 K
+                self.v_lna_win = self._random_walk(
+                    self.v_lna_win, 1.075, 1.110, 0.0005
+                )  # ~28 K .. 42 K
+                self.v_env = self._random_walk(
+                    self.v_env, 1.100, 1.250, 0.001
+                )  # ~20 °C .. 29.5 °C
+
+                voltages = [
+                    self.v_cool_head,
+                    self.v_cool_head_win,
+                    self.v_vacuum,
+                    self.v_lna,
+                    self.v_lna_win,
+                    0.0,
+                    self.v_env,
+                    0.0
+                ]
+
+                for v in voltages:
+                    data += utils.real_to_string(v, little_endian=False)
+
                 retval = DEF.CMD_ACK
             elif (port_type == DEF.PORT_TYPE_DIO and
                     data_type == DEF.DATA_TYPE_B01):
@@ -655,18 +699,42 @@ class Feed:
         # Gate Voltage, right
         # For each one of the 5 stages
 
-        self.VDL = [0] * 5
-        self.IDL = [0] * 5
-        self.VGL = [0] * 5
-        self.VDR = [0] * 5
-        self.IDR = [0] * 5
-        self.VGR = [0] * 5
+        self.VDL = [0.50, 0.45, 0.50, 0.50, 0.50]
+        self.IDL = [0.53, 0.99, 0.50, 0.50, 0.50]
+        self.VGL = [-2.08, -1.86, -2.00, -2.00, -2.00]
+        self.VDR = [0.50, 0.45, 0.50, 0.50, 0.50]
+        self.IDR = [0.53, 0.99, 0.50, 0.50, 0.50]
+        self.VGR = [-2.08, -1.86, -2.00, -2.00, -2.00]
+
+    def random_walk(self, stage):
+        def walk(val, min_val, max_val, step):
+            val += random.uniform(-step, step)
+            return max(min_val, min(max_val, val))
+
+        self.VDL[stage] = walk(self.VDL[stage], 0.40, 0.55, 0.001)
+        self.VDR[stage] = walk(self.VDR[stage], 0.40, 0.55, 0.001)
+
+        id_nom = [0.53, 0.99, 0.50, 0.50, 0.50][stage]
+        self.IDL[stage] = walk(
+            self.IDL[stage], id_nom * 0.90, id_nom * 1.10, 0.002
+        )
+        self.IDR[stage] = walk(
+            self.IDR[stage], id_nom * 0.90, id_nom * 1.10, 0.002
+        )
+
+        vg_nom = [-2.08, -1.86, -2.00, -2.00, -2.00][stage]
+        self.VGL[stage] = walk(
+            self.VGL[stage], vg_nom - 0.10, vg_nom + 0.10, 0.001
+        )
+        self.VGR[stage] = walk(
+            self.VGR[stage], vg_nom - 0.10, vg_nom + 0.10, 0.001
+        )
 
 
 class LNA(Slave):
 
     def __init__(self, address, feeds=1):
-        self.feeds = [Feed()] * feeds
+        self.feeds = [Feed() for _ in range(feeds)]
 
         self.AD = 0
         self.EN = 0
@@ -697,6 +765,7 @@ class LNA(Slave):
                         for i in range(4):
                             index = en + 2 * i
                             try:
+                                self.feeds[index].random_walk(stage)
                                 if value == 0:
                                     # VD
                                     data += utils.real_to_string(
@@ -777,8 +846,8 @@ class LNA(Slave):
                             port_setting,
                             little_endian=False
                         )
-                        self.AD = int(port_setting[:4], 2)
-                        self.EN = int(port_setting[4:8], 2)
+                        self.AD = int(port_setting[4:8], 2)
+                        self.EN = int(port_setting[:4], 2)
                         retval = DEF.CMD_ACK
             if not retval:
                 key = (data_type, port_type, port_number)

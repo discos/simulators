@@ -1,7 +1,9 @@
+import socket
 import unittest
 import time
 from random import randrange
 from simulators.active_surface import command_library, System
+from simulators.server import Server
 from simulators import utils
 
 byte_ack = '\x06'
@@ -781,8 +783,8 @@ class TestASParse(unittest.TestCase):
         the `for` loop every test. If an exception is expected this method can
         be called from inside a `assertRaises` block."""
         for byte in cmd[:-1]:
-            self.assertTrue(self.system.parse(byte))
-        return self.system.parse(cmd[-1])
+            self.assertTrue(self.system.parse_serial(byte))
+        return self.system.parse_serial(cmd[-1])
 
     def _test_wrong_cmd(self, command):
         """This method receives a wrong command string, it builds the whole
@@ -827,31 +829,32 @@ class TestASParse(unittest.TestCase):
     def test_fa_header(self):
         """Return True when the first byte is the 0xFA header."""
         # '\xFA' header -> we do not get the driver address in the response
-        self.assertTrue(self.system.parse('\xFA'))
+        self.assertTrue(self.system.parse_serial('\xFA'))
 
     def test_fc_header(self):
         """Return True when the first byte is the 0xFC header."""
         # '\xFC' header -> we get the driver address in the response
-        self.assertTrue(self.system.parse('\xFC'))
+        self.assertTrue(self.system.parse_serial('\xFC'))
 
     def test_wrong_header(self):
         """Return False when the first byte is not an allowed header."""
-        self.assertFalse(self.system.parse('w'))
+        self.assertFalse(self.system.parse_serial('w'))
 
     def test_broadcast(self):
         """Return True in case of broadcast byte (byte_switchall)."""
-        self.system.parse('\xFA')  # Send the header
-        self.assertTrue(self.system.parse('\x00'))  # Send broadcast byte
+        self.system.parse_serial('\xFA')  # Send the header
+        # Send broadcast byte
+        self.assertTrue(self.system.parse_serial('\x00'))
 
     def test_expected_second_byte(self):
         """The second byte should have the value 0x00 or > 0x1F."""
-        self.system.parse('\xFA')  # Send the header
-        self.assertTrue(self.system.parse('\xAF'))
+        self.system.parse_serial('\xFA')  # Send the header
+        self.assertTrue(self.system.parse_serial('\xAF'))
 
     def test_wrong_second_byte(self):
-        self.system.parse('\xFA')  # Send the header
+        self.system.parse_serial('\xFA')  # Send the header
         with self.assertRaises(ValueError):
-            self.system.parse('\x0F')
+            self.system.parse_serial('\x0F')
 
     def test_wrong_message_length(self):
         # Declaring a lenght of 2 but sending 3 bytes
@@ -882,11 +885,11 @@ class TestASParse(unittest.TestCase):
         msg = '\xFA\x40\x01\x02\x01'  # The ckecksum is '0xC2'
         for byte in msg:
             try:
-                self.system.parse(byte)
+                self.system.parse_serial(byte)
             except ValueError:
                 pass
-        self.assertFalse(self.system.parse('w'))
-        self.assertTrue(self.system.parse('\xFA'))
+        self.assertFalse(self.system.parse_serial('w'))
+        self.assertTrue(self.system.parse_serial('\xFA'))
 
     def test_soft_reset(self):
         """The system returns True for every proper byte, and
@@ -900,6 +903,15 @@ class TestASParse(unittest.TestCase):
                     address_on_response=address_on_response
                 )
                 self.assertEqual(self._send_cmd(msg), byte_ack)
+                self.assertEqual(self.system.drivers[i].baud_rate, 9600)
+                # Re-align USD baud rate to 19200 via 9600 converter mode
+                self.system.baud_rate = 9600
+                wm_msg = command_library.set_working_mode(
+                    byte_value=1,
+                    usd_index=i
+                )
+                self.assertTrue(self._send_cmd(wm_msg))
+                self.system.baud_rate = 19200
 
     def test_wrong_soft_reset(self):
         command = '\x01\x00'
@@ -1672,12 +1684,16 @@ class TestASParse(unittest.TestCase):
         for byte_value in range(256):
             for i in range(self.min_usd_index, self.max_usd_index + 1):
                 for address_on_response in [True, False]:
+                    self.system.drivers[i].baud_rate = 19200
                     msg = command_library.set_working_mode(
                         byte_value=byte_value,
                         usd_index=i,
                         address_on_response=address_on_response
                     )
-                    self.assertEqual(self._send_cmd(msg), byte_ack)
+                    expected = (
+                        byte_ack if byte_value % 2 == 1 else True
+                    )
+                    self.assertEqual(self._send_cmd(msg), expected)
 
     def test_wrong_set_working_mode(self):
         command = '\x2D'
@@ -1784,6 +1800,191 @@ class TestASParse(unittest.TestCase):
         for driver in self.system.drivers.values():
             self.assertFalse(driver.full_current)
             self.assertEqual(driver.current_percentage, 0.5)
+
+    def test_baud_rate_mismatch_unicast_and_missing_driver(self):
+        target_id = self.min_usd_index
+        other_id = self.min_usd_index + 1
+
+        self.system.drivers[target_id].driver_reset_delay = 0
+        reset_msg = command_library.soft_reset(usd_index=target_id)
+        self.assertEqual(self._send_cmd(reset_msg), byte_ack)
+        self.assertEqual(self.system.drivers[target_id].baud_rate, 9600)
+
+        pos_msg = command_library.set_absolute_position(
+            position=5000,
+            usd_index=target_id
+        )
+        self.assertTrue(self._send_cmd(pos_msg))
+        time.sleep(0.02)
+        self.assertEqual(self.system.drivers[target_id].current_position, 0)
+
+        missing_id = (self.max_usd_index + 1) % 32
+        missing_msg = command_library.get_version(usd_index=missing_id)
+        self.assertTrue(self._send_cmd(missing_msg))
+
+        ok_msg = command_library.set_absolute_position(
+            position=5000,
+            usd_index=other_id
+        )
+        self.assertEqual(self._send_cmd(ok_msg), byte_ack)
+        time.sleep(0.02)
+        self.assertEqual(self.system.drivers[other_id].current_position, 5000)
+
+    def test_baud_rate_mismatch_broadcast(self):
+        target_id = self.min_usd_index
+        other_id = self.min_usd_index + 1
+
+        self.system.drivers[target_id].driver_reset_delay = 0
+        self.assertEqual(
+            self._send_cmd(command_library.soft_reset(usd_index=target_id)),
+            byte_ack
+        )
+
+        bcast_pos = command_library.set_absolute_position(position=3000)
+        self.assertTrue(self._send_cmd(bcast_pos))
+        time.sleep(0.02)
+        self.assertEqual(self.system.drivers[target_id].current_position, 0)
+        self.assertEqual(self.system.drivers[other_id].current_position, 3000)
+
+        self.system.baud_rate = 9600
+        self.assertTrue(
+            self._send_cmd(command_library.set_working_mode(byte_value=1))
+        )
+        self.system.baud_rate = 19200
+        for driver in self.system.drivers.values():
+            self.assertEqual(driver.baud_rate, 19200)
+        self.assertEqual(
+            self._send_cmd(
+                command_library.get_version(usd_index=target_id)
+            )[0],
+            byte_ack
+        )
+
+
+class TestASConfigParse(unittest.TestCase):
+
+    def setUp(self):
+        self.system = System(min_usd_index=1, max_usd_index=4)
+        for driver in self.system.drivers.values():
+            driver.delay_multiplier = 0
+
+    def tearDown(self):
+        del self.system
+
+    def _send_config_cmd(self, cmd):
+        for byte in cmd[:-1]:
+            self.assertTrue(self.system.parse_config(byte))
+        return self.system.parse_config(cmd[-1])
+
+    @staticmethod
+    def _compose_sett(baud_code):
+        pkt = bytearray(49)
+        pkt[0:4] = b'SETT'
+        pkt[31] = baud_code
+        return pkt.decode('latin-1')
+
+    def test_wrong_initial_byte(self):
+        self.assertFalse(self.system.parse_config('X'))
+        self.assertEqual(self.system.config_msg, '')
+
+    def test_broken_prefix(self):
+        self.assertTrue(self.system.parse_config('F'))
+        self.assertFalse(self.system.parse_config('A'))
+        self.assertEqual(self.system.config_msg, '')
+
+        self.assertTrue(self.system.parse_config('S'))
+        self.assertTrue(self.system.parse_config('E'))
+        self.assertFalse(self.system.parse_config('X'))
+        self.assertEqual(self.system.config_msg, '')
+
+    def test_find_and_sett_commands(self):
+        # Default baud rate: 19200 (0xFA)
+        resp = self._send_config_cmd('FIND')
+        self.assertEqual(len(resp), 50)
+        self.assertEqual(resp[:4], 'IMIN')
+        self.assertEqual(ord(resp[31]), 0xFA)
+
+        # Cambio a 9600 baud (0xF4) tramite SETT (49 byte)
+        resp = self._send_config_cmd(self._compose_sett(0xF4))
+        self.assertEqual(len(resp), 50)
+        self.assertEqual(resp[:4], 'SETC')
+        self.assertEqual(ord(resp[31]), 0xF4)
+        self.assertEqual(self.system.baud_rate, 9600)
+
+        # FIND ora deve restituire 0xF4
+        resp = self._send_config_cmd('FIND')
+        self.assertEqual(resp[:4], 'IMIN')
+        self.assertEqual(ord(resp[31]), 0xF4)
+
+        # Ripristino a 19200 baud (0xFA)
+        resp = self._send_config_cmd(self._compose_sett(0xFA))
+        self.assertEqual(resp[:4], 'SETC')
+        self.assertEqual(ord(resp[31]), 0xFA)
+        self.assertEqual(self.system.baud_rate, 19200)
+
+    def test_sett_unknown_baud_rate_code(self):
+        with self.assertRaisesRegex(
+            ValueError, 'Unknown baud rate code: 0x0'
+        ):
+            self._send_config_cmd(self._compose_sett(0x00))
+        self.assertEqual(self.system.config_msg, '')
+
+    def test_dual_port_config_and_serial(self):
+        s1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s1.bind(('127.0.0.1', 0))
+        serial_addr = s1.getsockname()
+        s1.close()
+
+        s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s2.bind(('127.0.0.1', 0))
+        config_addr = s2.getsockname()
+        s2.close()
+
+        server = Server(
+            System,
+            [
+                {'address': serial_addr, 'parser': 'parse_serial'},
+                {'address': config_addr, 'parser': 'parse_config'},
+            ],
+            kwargs={'min_usd_index': 1, 'max_usd_index': 4},
+        )
+        server.start()
+        try:
+            for driver in server.system.drivers.values():
+                driver.delay_multiplier = 0
+
+            with socket.create_connection(config_addr, timeout=2.0) as cfg:
+                cfg.sendall(b'FIND')
+                resp = cfg.recv(50)
+                self.assertEqual(resp[:4], b'IMIN')
+                self.assertEqual(resp[31], 0xFA)
+
+                cfg.sendall(self._compose_sett(0xF4).encode('latin-1'))
+                resp = cfg.recv(50)
+                self.assertEqual(resp[:4], b'SETC')
+                self.assertEqual(resp[31], 0xF4)
+
+            self.assertEqual(server.system.baud_rate, 9600)
+
+            with socket.create_connection(serial_addr, timeout=0.1) as ser:
+                cmd = command_library.get_version(usd_index=1)
+                ser.sendall(cmd.encode('latin-1'))
+                with self.assertRaises(socket.timeout):
+                    ser.recv(1024)
+
+            with socket.create_connection(config_addr, timeout=2.0) as cfg:
+                cfg.sendall(self._compose_sett(0xFA).encode('latin-1'))
+                resp = cfg.recv(50)
+                self.assertEqual(resp[:4], b'SETC')
+
+            with socket.create_connection(serial_addr, timeout=2.0) as ser:
+                cmd = command_library.soft_reset(usd_index=1)
+                ser.sendall(cmd.encode('latin-1'))
+                resp = ser.recv(1024)
+                self.assertEqual(resp, byte_ack.encode('latin-1'))
+                self.assertEqual(server.system.drivers[1].baud_rate, 9600)
+        finally:
+            server.stop()
 
 
 if __name__ == '__main__':

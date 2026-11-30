@@ -1,9 +1,8 @@
 import random
-from socketserver import ThreadingTCPServer
 import numpy
 from simulators.common import ListeningSystem
 
-servers = [(('0.0.0.0', 11111), (), ThreadingTCPServer, {})]
+servers = [{'address': ('0.0.0.0', 11200)}]
 
 
 class System(ListeningSystem):

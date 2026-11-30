@@ -3,16 +3,15 @@ import socket
 from threading import Timer, Event
 from math import modf
 from random import randint
-from socketserver import ThreadingTCPServer
 from simulators.common import ListeningSystem
 from simulators.utils import uint_to_bytes, binary_to_string, string_to_binary
 
 
 servers = [
     # SRT TotalPower simulator, 14 channels
-    (('0.0.0.0', 11500), (), ThreadingTCPServer, {"channels": 14}),
+    ({'address': ('0.0.0.0', 11500)}, {"channels": 14}),
     # Medicina TotalPower simulator, 4 channels
-    (('0.0.0.0', 11510), (), ThreadingTCPServer, {"channels": 4})
+    ({'address': ('0.0.0.0', 11510)}, {"channels": 4}),
 ]
 
 

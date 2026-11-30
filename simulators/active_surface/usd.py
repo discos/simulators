@@ -48,6 +48,7 @@ class USD:
     def __init__(self, usd_index):
         self.usd_index = usd_index
         self._set_default()
+        self.baud_rate = self.baud_rates.get(1)
         self.last_movement = None
         self._update_threshold = 0.001
         self._lock = RLock()
