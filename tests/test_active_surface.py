@@ -1865,6 +1865,7 @@ class TestASConfigParse(unittest.TestCase):
 
     def setUp(self):
         self.system = System(min_usd_index=1, max_usd_index=4)
+        self.system.reboot_delay = 0
         for driver in self.system.drivers.values():
             driver.delay_multiplier = 0
 
@@ -1878,7 +1879,7 @@ class TestASConfigParse(unittest.TestCase):
 
     @staticmethod
     def _compose_sett(baud_code):
-        pkt = bytearray(49)
+        pkt = bytearray(50)
         pkt[0:4] = b'SETT'
         pkt[31] = baud_code
         return pkt.decode('latin-1')
@@ -1904,7 +1905,7 @@ class TestASConfigParse(unittest.TestCase):
         self.assertEqual(resp[:4], 'IMIN')
         self.assertEqual(ord(resp[31]), 0xFA)
 
-        # Cambio a 9600 baud (0xF4) tramite SETT (49 byte)
+        # Cambio a 9600 baud (0xF4) tramite SETT (50 byte)
         resp = self._send_config_cmd(self._compose_sett(0xF4))
         self.assertEqual(len(resp), 50)
         self.assertEqual(resp[:4], 'SETC')
@@ -1950,6 +1951,7 @@ class TestASConfigParse(unittest.TestCase):
         )
         server.start()
         try:
+            server.system.reboot_delay = 0
             for driver in server.system.drivers.values():
                 driver.delay_multiplier = 0
 
@@ -1985,6 +1987,32 @@ class TestASConfigParse(unittest.TestCase):
                 self.assertEqual(server.system.drivers[1].baud_rate, 9600)
         finally:
             server.stop()
+
+    def test_reboot_blocks_config_and_serial(self):
+        self.system.reboot_delay = 0.2
+
+        # Trigger baud rate change: returns SETC and starts reboot
+        resp = self._send_config_cmd(self._compose_sett(0xF4))
+        self.assertEqual(resp[:4], 'SETC')
+
+        # During reboot: FIND on config port is ignored (returns True, no IMIN)
+        for byte in 'FIND':
+            self.assertTrue(self.system.parse_config(byte))
+        self.assertEqual(self.system.config_msg, '')
+
+        # During reboot: commands on serial port are ignored
+        self.system.baud_rate = 9600
+        wm_msg = command_library.set_working_mode(byte_value=1, usd_index=1)
+        for byte in wm_msg:
+            self.assertTrue(self.system.parse_serial(byte))
+        self.assertEqual(self.system.msg, '')
+        self.assertEqual(self.system.drivers[1].baud_rate, 19200)
+
+        # After reboot expires: FIND responds normally with IMIN
+        time.sleep(0.25)
+        resp = self._send_config_cmd('FIND')
+        self.assertEqual(resp[:4], 'IMIN')
+        self.assertEqual(ord(resp[31]), 0xF4)
 
 
 if __name__ == '__main__':

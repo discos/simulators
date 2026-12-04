@@ -85,10 +85,15 @@ class System(ListeningSystem):
         self._set_default()
         self._set_config_default()
         self.baud_rate = 19200
+        self.reboot_delay = 7
+        self._reboot_until = 0.0
         self.min_usd_index = min_usd_index
         self.drivers = {}
         for index in range(min_usd_index, max_usd_index + 1):
             self.drivers[index] = USD(index)
+
+    def _is_rebooting(self):
+        return time.time() < self._reboot_until
 
     def _set_default(self):
         """Resets the received command string to its default value.
@@ -107,6 +112,10 @@ class System(ListeningSystem):
     def parse_config(self, byte):
         """Parses EG-SR-7100A configuration commands (`FIND` and 49-byte
         `SETT`) byte by byte."""
+        if self._is_rebooting():
+            self._set_config_default()
+            return True
+
         if not self.config_msg and byte not in ('F', 'S'):
             return False
 
@@ -129,19 +138,22 @@ class System(ListeningSystem):
                 return resp.decode('latin-1')
             return True
 
-        if len(self.config_msg) == 49:
+        if len(self.config_msg) == 50:
             msg = self.config_msg
             self._set_config_default()
             target_code = ord(msg[31])
             with self._lock:
                 if target_code == 0xF4:
-                    self.baud_rate = 9600
+                    new_baud = 9600
                 elif target_code == 0xFA:
-                    self.baud_rate = 19200
+                    new_baud = 19200
                 else:
                     raise ValueError(
                         f'Unknown baud rate code: {hex(target_code)}'
                     )
+                if new_baud != self.baud_rate:
+                    self.baud_rate = new_baud
+                    self._reboot_until = time.time() + self.reboot_delay
                 resp = bytearray(50)
                 resp[0:4] = b'SETC'
                 resp[31] = target_code
@@ -150,6 +162,10 @@ class System(ListeningSystem):
 
     @parser
     def parse_serial(self, byte):
+        if self._is_rebooting():
+            self._set_default()
+            return True
+
         self.msg += byte
 
         if len(self.msg) == 1:
